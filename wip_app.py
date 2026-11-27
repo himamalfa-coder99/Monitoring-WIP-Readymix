@@ -798,10 +798,8 @@ with tab2:
         st.download_button("📥 Unduh Rekap Bulanan (Excel)", data=xbuf_m.getvalue(), file_name=f"Saldo_WIP_Bulanan_{pilih_bulan.replace(' ', '_')}.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="dl_xlsx_t2")
 
 with tab3:
-    # --- 1. Stok Awal Produk (Show / Unshow) ---
-    show_sa_tbl = st.toggle("👁️ Show / Unshow Tabel Stok Awal Produk (m³)", value=False, key="t3_show_sa")
-    if show_sa_tbl:
-        st.subheader("✏️ Edit Stok Awal Produk (m³)")
+    # --- 1. Stok Awal Produk (Expander Tanda Panah) ---
+    with st.expander("✏️ Edit Stok Awal Produk (m³)", expanded=False):
         ed_sa = st.data_editor(df_sa, num_rows="dynamic", use_container_width=True, key="wip_ed_sa")
         if st.button("💾 Simpan Stok Awal"):
             ed_sa_clean = ed_sa.copy()
@@ -816,37 +814,34 @@ with tab3:
 
     st.markdown("---")
 
-    # --- 2. Tabel Data Produksi (Show / Unshow + Filter Proyek + Atur Kolom) ---
-    show_p_tbl = st.toggle("👁️ Show / Unshow Tabel Data Produksi (termasuk Input Manual)", value=True, key="t3_show_prod")
-    if show_p_tbl:
-        tp_h1, tp_h2 = st.columns([3, 1])
-        with tp_h1:
-            st.subheader("📋 Data Produksi (Cut Off + Input Manual)")
-        with tp_h2:
-            st.write("")
-            if not df_p.empty:
-                p_prep = df_p.copy()
-                p_key_s = p_prep[col_so_p].apply(clean_code) + "_" + p_prep[col_mat_p].apply(clean_code) if (col_so_p in p_prep.columns and col_mat_p in p_prep.columns) else pd.Series([""] * len(p_prep), index=p_prep.index)
-                p_prep["INT Proyek"] = p_key_s.map(int_proj_map).fillna("")
-                if "Nama Proyek" not in p_prep.columns or p_prep["Nama Proyek"].astype(str).str.strip().eq("").all():
-                    p_prep["Nama Proyek"] = p_key_s.map(nama_proj_map).fillna("")
-                else:
-                    p_prep["Nama Proyek"] = p_prep["Nama Proyek"].where(p_prep["Nama Proyek"].astype(str).str.strip() != "", p_key_s.map(nama_proj_map).fillna(""))
+    # --- 2. Tabel Data Produksi (Expander Tanda Panah + Filter Proyek + Atur Kolom) ---
+    with st.expander("📋 Data Produksi (Cut Off + Input Manual)", expanded=True):
+        if not df_p.empty:
+            p_prep = df_p.copy()
+            p_key_s = p_prep[col_so_p].apply(clean_code) + "_" + p_prep[col_mat_p].apply(clean_code) if (col_so_p in p_prep.columns and col_mat_p in p_prep.columns) else pd.Series([""] * len(p_prep), index=p_prep.index)
+            p_prep["INT Proyek"] = p_key_s.map(int_proj_map).fillna("")
+            if "Nama Proyek" not in p_prep.columns or p_prep["Nama Proyek"].astype(str).str.strip().eq("").all():
+                p_prep["Nama Proyek"] = p_key_s.map(nama_proj_map).fillna("")
+            else:
+                p_prep["Nama Proyek"] = p_prep["Nama Proyek"].where(p_prep["Nama Proyek"].astype(str).str.strip() != "", p_key_s.map(nama_proj_map).fillna(""))
 
-                candidate_cols_p = [c for c in [col_tgl_p, "INT Proyek", col_so_p, col_mat_p, "Material description", "Nama Proyek", col_qty_p] if c in p_prep.columns]
-                default_hide_p = {"Nama Proyek"}
+            candidate_cols_p = [c for c in [col_tgl_p, "INT Proyek", col_so_p, col_mat_p, "Material description", "Nama Proyek", col_qty_p] if c in p_prep.columns]
+            default_hide_p = {"Nama Proyek"}
+
+            fp_col, cp_col = st.columns([4, 1])
+            with fp_col:
+                sel_proj_p = st.multiselect(
+                    "🔍 Filter Proyek (Data Produksi):",
+                    options=all_projects,
+                    default=all_projects,
+                    key="t3_proj_prod"
+                )
+            with cp_col:
+                st.write("")
                 with st.popover("👁️ Atur Kolom", use_container_width=True):
                     vis_cols_p = [c for c in candidate_cols_p if st.checkbox(c, value=(c not in default_hide_p), key=f"t3_p_col_{c}")]
-                if not vis_cols_p:
-                    vis_cols_p = candidate_cols_p
-
-        if not df_p.empty:
-            sel_proj_p = st.multiselect(
-                "🔍 Filter Proyek (Data Produksi):",
-                options=all_projects,
-                default=all_projects,
-                key="t3_proj_prod"
-            )
+            if not vis_cols_p:
+                vis_cols_p = candidate_cols_p
             if not sel_proj_p:
                 sel_proj_p = all_projects
 
@@ -876,37 +871,34 @@ with tab3:
 
     st.markdown("---")
 
-    # --- 3. Tabel Data PGI / Penjualan (Show / Unshow + Filter Proyek + Atur Kolom) ---
-    show_g_tbl = st.toggle("👁️ Show / Unshow Tabel Data PGI / Penjualan (termasuk Input Manual)", value=True, key="t3_show_pgi")
-    if show_g_tbl:
-        tg_h1, tg_h2 = st.columns([3, 1])
-        with tg_h1:
-            st.subheader("🚚 Data PGI / Penjualan (Cut Off + Input Manual)")
-        with tg_h2:
-            st.write("")
-            if not df_g.empty:
-                g_prep = df_g.copy()
-                g_key_s = g_prep[col_so_g].apply(clean_code) + "_" + g_prep[col_mat_g].apply(clean_code) if (col_so_g in g_prep.columns and col_mat_g in g_prep.columns) else pd.Series([""] * len(g_prep), index=g_prep.index)
-                g_prep["INT Proyek"] = g_key_s.map(int_proj_map).fillna("")
-                if "Nama Proyek" not in g_prep.columns or g_prep["Nama Proyek"].astype(str).str.strip().eq("").all():
-                    g_prep["Nama Proyek"] = g_key_s.map(nama_proj_map).fillna("")
-                else:
-                    g_prep["Nama Proyek"] = g_prep["Nama Proyek"].where(g_prep["Nama Proyek"].astype(str).str.strip() != "", g_key_s.map(nama_proj_map).fillna(""))
+    # --- 3. Tabel Data PGI / Penjualan (Expander Tanda Panah + Filter Proyek + Atur Kolom) ---
+    with st.expander("🚚 Data PGI / Penjualan (Cut Off + Input Manual)", expanded=True):
+        if not df_g.empty:
+            g_prep = df_g.copy()
+            g_key_s = g_prep[col_so_g].apply(clean_code) + "_" + g_prep[col_mat_g].apply(clean_code) if (col_so_g in g_prep.columns and col_mat_g in g_prep.columns) else pd.Series([""] * len(g_prep), index=g_prep.index)
+            g_prep["INT Proyek"] = g_key_s.map(int_proj_map).fillna("")
+            if "Nama Proyek" not in g_prep.columns or g_prep["Nama Proyek"].astype(str).str.strip().eq("").all():
+                g_prep["Nama Proyek"] = g_key_s.map(nama_proj_map).fillna("")
+            else:
+                g_prep["Nama Proyek"] = g_prep["Nama Proyek"].where(g_prep["Nama Proyek"].astype(str).str.strip() != "", g_key_s.map(nama_proj_map).fillna(""))
 
-                candidate_cols_g = [c for c in [col_tgl_g, "INT Proyek", col_so_g, col_mat_g, "Material description", "Nama Proyek", col_qty_g] if c in g_prep.columns]
-                default_hide_g = {"Nama Proyek"}
+            candidate_cols_g = [c for c in [col_tgl_g, "INT Proyek", col_so_g, col_mat_g, "Material description", "Nama Proyek", col_qty_g] if c in g_prep.columns]
+            default_hide_g = {"Nama Proyek"}
+
+            fg_col, cg_col = st.columns([4, 1])
+            with fg_col:
+                sel_proj_g = st.multiselect(
+                    "🔍 Filter Proyek (Data PGI):",
+                    options=all_projects,
+                    default=all_projects,
+                    key="t3_proj_pgi"
+                )
+            with cg_col:
+                st.write("")
                 with st.popover("👁️ Atur Kolom", use_container_width=True):
                     vis_cols_g = [c for c in candidate_cols_g if st.checkbox(c, value=(c not in default_hide_g), key=f"t3_g_col_{c}")]
-                if not vis_cols_g:
-                    vis_cols_g = candidate_cols_g
-
-        if not df_g.empty:
-            sel_proj_g = st.multiselect(
-                "🔍 Filter Proyek (Data PGI):",
-                options=all_projects,
-                default=all_projects,
-                key="t3_proj_pgi"
-            )
+            if not vis_cols_g:
+                vis_cols_g = candidate_cols_g
             if not sel_proj_g:
                 sel_proj_g = all_projects
 
