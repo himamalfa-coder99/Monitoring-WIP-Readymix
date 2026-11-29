@@ -81,14 +81,30 @@ def clean_code(val):
     return s.strip()
 
 def parse_num_id(series):
-    s = (
-        series.astype(str)
-        .str.replace("\u00a0", "", regex=False)
-        .str.replace(" ", "", regex=False)
-        .str.replace(",", ".", regex=False)
-        .str.strip()
-    )
-    return pd.to_numeric(s, errors="coerce")
+    if series is None or len(series) == 0:
+        return pd.Series(dtype=float)
+
+    def _conv(v):
+        if pd.isna(v):
+            return np.nan
+        if isinstance(v, (int, float, np.number)):
+            return float(v)
+        s = str(v).replace("Rp", "").replace("rp", "").replace("\u00a0", "").replace(" ", "").strip()
+        if not s:
+            return np.nan
+        if "," in s and "." in s:
+            if s.rfind(",") > s.rfind("."):
+                s = s.replace(".", "").replace(",", ".")
+            else:
+                s = s.replace(",", "")
+        elif "," in s:
+            s = s.replace(",", ".")
+        try:
+            return float(s)
+        except Exception:
+            return np.nan
+
+    return series.apply(_conv)
 
 def read_excel_or_csv(uploaded_file, preferred_sheet=None):
     name = uploaded_file.name.lower()
@@ -107,7 +123,7 @@ def normalize_master_wip(df):
         cl = c.lower()
         if any(k in cl for k in ["sales order", "material", "customer", "proyek", "mutu"]):
             d[c] = d[c].fillna("").apply(clean_code)
-        elif any(k in cl for k in ["harga", "no."]):
+        elif any(k in cl for k in ["harga", "no.", "pu", "cogm"]):
             d[c] = parse_num_id(d[c])
     return d
 
@@ -501,18 +517,18 @@ df_p = normalize_tx_wip(
     st.session_state.wip_prod,
     exact_date_col="Confirmed finish date",
     fallback_keywords=["finish date", "tanggal", "tgl"]
-)
+).reset_index(drop=True)
 df_g = normalize_tx_wip(
     st.session_state.wip_pgi,
     exact_date_col="Posting Date",
     fallback_keywords=["posting", "tanggal", "tgl"]
-)
+).reset_index(drop=True)
 df_sa = st.session_state.wip_stok_awal.copy() if not st.session_state.wip_stok_awal.empty else build_default_stok_awal(df_m)
 
-col_so_m = next((c for c in df_m.columns if "sales order" in c.lower()), "Kode Sales Order")
-col_mat_m = next((c for c in df_m.columns if "material" in c.lower()), "Kode Material")
-df_m["Kode Sales Order"] = df_m[col_so_m].apply(clean_code)
-df_m["Kode Material"] = df_m[col_mat_m].apply(clean_code)
+col_so_m = "Kode Sales Order" if "Kode Sales Order" in df_m.columns else next((c for c in df_m.columns if "sales order" in c.lower()), "Kode Sales Order")
+col_mat_m = "Kode Material" if "Kode Material" in df_m.columns else next((c for c in df_m.columns if "material" in c.lower()), "Kode Material")
+df_m["Kode Sales Order"] = df_m[col_so_m].apply(clean_code) if col_so_m in df_m.columns else ""
+df_m["Kode Material"] = df_m[col_mat_m].apply(clean_code) if col_mat_m in df_m.columns else ""
 df_m["Key_SO_MAT"] = df_m["Kode Sales Order"] + "_" + df_m["Kode Material"]
 
 if "Nama Proyek" not in df_m.columns:
@@ -521,10 +537,17 @@ if "Nama Proyek" not in df_m.columns:
 int_proj_map = {r["Key_SO_MAT"]: str(r.get("INT Proyek", "")) for _, r in df_m.iterrows()}
 nama_proj_map = {r["Key_SO_MAT"]: str(r.get("Nama Proyek", "")) for _, r in df_m.iterrows()}
 
-col_pu_m = next((c for c in df_m.columns if "harga satuan" in c.lower() and "cogm" not in c.lower()), "Harga Satuan (Rp)")
-col_cogs_m = next((c for c in df_m.columns if "cogm" in c.lower()), "Harga Satuan COGM (Rp)")
-df_m["PU_Satuan"] = parse_num_id(df_m[col_pu_m]).fillna(0.0) if col_pu_m in df_m.columns else 0.0
-df_m["COGM_Satuan"] = parse_num_id(df_m[col_cogs_m]).fillna(0.0) if col_cogs_m in df_m.columns else 0.0
+col_pu_m = "Harga Satuan (Rp)" if "Harga Satuan (Rp)" in df_m.columns else next(
+    (c for c in df_m.columns if ("harga satuan" in c.lower() and "cogm" not in c.lower() and "hpp" not in c.lower()) or c.lower().strip() in {"pu", "pu (rp)", "harga pu", "harga jual"}),
+    None
+)
+col_cogs_m = "Harga Satuan COGM (Rp)" if "Harga Satuan COGM (Rp)" in df_m.columns else next(
+    (c for c in df_m.columns if any(k in c.lower() for k in ["cogm", "hpp"])),
+    None
+)
+
+df_m["PU_Satuan"] = parse_num_id(df_m[col_pu_m]).fillna(0.0) if col_pu_m and col_pu_m in df_m.columns else 0.0
+df_m["COGM_Satuan"] = parse_num_id(df_m[col_cogs_m]).fillna(0.0) if col_cogs_m and col_cogs_m in df_m.columns else 0.0
 
 col_so_p = next((c for c in df_p.columns if "sales order" in c.lower()), "Sales Order") if not df_p.empty else "Sales Order"
 col_mat_p = next((c for c in df_p.columns if "material" in c.lower() and "desc" not in c.lower()), "Material") if not df_p.empty else "Material"
@@ -921,13 +944,14 @@ with tab3:
     # --- 2. Tabel Data Produksi (Expander Tanda Panah + Filter Proyek + Atur Kolom) ---
     with st.expander("📋 Data Produksi (Cut Off + Input Manual)", expanded=True):
         if not df_p.empty:
-            p_prep = df_p.copy()
+            p_prep = df_p.copy().reset_index(drop=True)
             p_key_s = p_prep[col_so_p].apply(clean_code) + "_" + p_prep[col_mat_p].apply(clean_code) if (col_so_p in p_prep.columns and col_mat_p in p_prep.columns) else pd.Series([""] * len(p_prep), index=p_prep.index)
             p_prep["INT Proyek"] = p_key_s.map(int_proj_map).fillna("")
             if "Nama Proyek" not in p_prep.columns or p_prep["Nama Proyek"].astype(str).str.strip().eq("").all():
                 p_prep["Nama Proyek"] = p_key_s.map(nama_proj_map).fillna("")
             else:
                 p_prep["Nama Proyek"] = p_prep["Nama Proyek"].where(p_prep["Nama Proyek"].astype(str).str.strip() != "", p_key_s.map(nama_proj_map).fillna(""))
+            p_prep["_orig_pos"] = p_prep.index
 
             candidate_cols_p = [c for c in [col_tgl_p, "INT Proyek", col_so_p, col_mat_p, "Material description", "Nama Proyek", col_qty_p] if c in p_prep.columns]
             default_hide_p = {"Nama Proyek"}
@@ -950,22 +974,62 @@ with tab3:
                 sel_proj_p = all_projects
 
             mask_p = p_prep["INT Proyek"].astype(str).isin(sel_proj_p)
-            df_p_filtered = p_prep[mask_p][vis_cols_p].copy()
+            df_p_filtered = p_prep[mask_p][vis_cols_p + ["_orig_pos"]].copy()
 
-            ed_p = st.data_editor(df_p_filtered, num_rows="dynamic", use_container_width=True, key="wip_ed_prod")
+            ed_p = st.data_editor(
+                df_p_filtered,
+                num_rows="dynamic",
+                use_container_width=True,
+                key="wip_ed_prod",
+                column_config={"_orig_pos": st.column_config.NumberColumn(disabled=True)},
+                column_order=vis_cols_p,
+            )
             if st.button("💾 Simpan Perubahan Produksi"):
-                ed_p_clean = normalize_tx_wip(ed_p, exact_date_col=col_tgl_p, fallback_keywords=["finish date", "tanggal", "tgl"])
-                full_p_clean = normalize_tx_wip(st.session_state.wip_prod, exact_date_col=col_tgl_p, fallback_keywords=["finish date", "tanggal", "tgl"]).reset_index(drop=True)
-                orig_idx_p = df_p_filtered.index.tolist()
-                for pos, idx_o in enumerate(orig_idx_p):
-                    if pos < len(ed_p_clean) and idx_o in full_p_clean.index:
-                        for cname in ed_p_clean.columns:
-                            if cname in full_p_clean.columns:
-                                full_p_clean.at[idx_o, cname] = ed_p_clean.iloc[pos][cname]
-                if len(ed_p_clean) > len(orig_idx_p):
-                    full_p_clean = normalize_tx_wip(pd.concat([full_p_clean, ed_p_clean.iloc[len(orig_idx_p):]], ignore_index=True), exact_date_col=col_tgl_p, fallback_keywords=["finish date", "tanggal", "tgl"])
-                elif len(ed_p_clean) < len(orig_idx_p):
-                    full_p_clean = normalize_tx_wip(full_p_clean.drop(index=orig_idx_p[len(ed_p_clean):]).reset_index(drop=True), exact_date_col=col_tgl_p, fallback_keywords=["finish date", "tanggal", "tgl"])
+                full_p_clean = normalize_tx_wip(
+                    st.session_state.wip_prod,
+                    exact_date_col=col_tgl_p,
+                    fallback_keywords=["finish date", "tanggal", "tgl"]
+                ).reset_index(drop=True)
+
+                kept_orig_pos = set()
+                if "_orig_pos" in ed_p.columns:
+                    for v in ed_p["_orig_pos"].dropna():
+                        try:
+                            kept_orig_pos.add(int(float(v)))
+                        except Exception:
+                            pass
+
+                filtered_orig_pos = set(df_p_filtered["_orig_pos"].astype(int).tolist())
+                removed_pos = filtered_orig_pos - kept_orig_pos
+                if removed_pos:
+                    full_p_clean = full_p_clean.drop(index=[i for i in removed_pos if i in full_p_clean.index]).reset_index(drop=True)
+
+                for _, r_ed in ed_p.iterrows():
+                    raw_pos = r_ed.get("_orig_pos", None)
+                    if pd.notna(raw_pos):
+                        pos_int = int(float(raw_pos))
+                        if pos_int in full_p_clean.index:
+                            for cname in vis_cols_p:
+                                if cname in full_p_clean.columns and cname in r_ed.index:
+                                    val_new = r_ed[cname]
+                                    if cname == col_qty_p:
+                                        val_new = float(parse_num_id(pd.Series([val_new])).fillna(0.0).iloc[0])
+                                    full_p_clean.at[pos_int, cname] = val_new
+
+                new_rows_df = ed_p[ed_p["_orig_pos"].isna()].drop(columns=["_orig_pos"], errors="ignore")
+                if not new_rows_df.empty:
+                    new_rows_norm = normalize_tx_wip(
+                        new_rows_df,
+                        exact_date_col=col_tgl_p,
+                        fallback_keywords=["finish date", "tanggal", "tgl"]
+                    )
+                    full_p_clean = pd.concat([full_p_clean, new_rows_norm], ignore_index=True)
+
+                full_p_clean = normalize_tx_wip(
+                    full_p_clean,
+                    exact_date_col=col_tgl_p,
+                    fallback_keywords=["finish date", "tanggal", "tgl"]
+                ).reset_index(drop=True)
                 st.session_state.wip_prod = full_p_clean
                 save_to_gsheet(full_p_clean, WS_PROD, FILE_PROD)
                 st.success("✓ Data Produksi tersimpan ke Google Sheets!")
@@ -978,13 +1042,14 @@ with tab3:
     # --- 3. Tabel Data PGI / Penjualan (Expander Tanda Panah + Filter Proyek + Atur Kolom) ---
     with st.expander("🚚 Data PGI / Penjualan (Cut Off + Input Manual)", expanded=True):
         if not df_g.empty:
-            g_prep = df_g.copy()
+            g_prep = df_g.copy().reset_index(drop=True)
             g_key_s = g_prep[col_so_g].apply(clean_code) + "_" + g_prep[col_mat_g].apply(clean_code) if (col_so_g in g_prep.columns and col_mat_g in g_prep.columns) else pd.Series([""] * len(g_prep), index=g_prep.index)
             g_prep["INT Proyek"] = g_key_s.map(int_proj_map).fillna("")
             if "Nama Proyek" not in g_prep.columns or g_prep["Nama Proyek"].astype(str).str.strip().eq("").all():
                 g_prep["Nama Proyek"] = g_key_s.map(nama_proj_map).fillna("")
             else:
                 g_prep["Nama Proyek"] = g_prep["Nama Proyek"].where(g_prep["Nama Proyek"].astype(str).str.strip() != "", g_key_s.map(nama_proj_map).fillna(""))
+            g_prep["_orig_pos"] = g_prep.index
 
             candidate_cols_g = [c for c in [col_tgl_g, "INT Proyek", col_so_g, col_mat_g, "Material description", "Nama Proyek", col_qty_g] if c in g_prep.columns]
             default_hide_g = {"Nama Proyek"}
@@ -1007,22 +1072,62 @@ with tab3:
                 sel_proj_g = all_projects
 
             mask_g = g_prep["INT Proyek"].astype(str).isin(sel_proj_g)
-            df_g_filtered = g_prep[mask_g][vis_cols_g].copy()
+            df_g_filtered = g_prep[mask_g][vis_cols_g + ["_orig_pos"]].copy()
 
-            ed_g = st.data_editor(df_g_filtered, num_rows="dynamic", use_container_width=True, key="wip_ed_pgi")
+            ed_g = st.data_editor(
+                df_g_filtered,
+                num_rows="dynamic",
+                use_container_width=True,
+                key="wip_ed_pgi",
+                column_config={"_orig_pos": st.column_config.NumberColumn(disabled=True)},
+                column_order=vis_cols_g,
+            )
             if st.button("💾 Simpan Perubahan PGI"):
-                ed_g_clean = normalize_tx_wip(ed_g, exact_date_col=col_tgl_g, fallback_keywords=["posting", "tanggal", "tgl"])
-                full_g_clean = normalize_tx_wip(st.session_state.wip_pgi, exact_date_col=col_tgl_g, fallback_keywords=["posting", "tanggal", "tgl"]).reset_index(drop=True)
-                orig_idx_g = df_g_filtered.index.tolist()
-                for pos, idx_o in enumerate(orig_idx_g):
-                    if pos < len(ed_g_clean) and idx_o in full_g_clean.index:
-                        for cname in ed_g_clean.columns:
-                            if cname in full_g_clean.columns:
-                                full_g_clean.at[idx_o, cname] = ed_g_clean.iloc[pos][cname]
-                if len(ed_g_clean) > len(orig_idx_g):
-                    full_g_clean = normalize_tx_wip(pd.concat([full_g_clean, ed_g_clean.iloc[len(orig_idx_g):]], ignore_index=True), exact_date_col=col_tgl_g, fallback_keywords=["posting", "tanggal", "tgl"])
-                elif len(ed_g_clean) < len(orig_idx_g):
-                    full_g_clean = normalize_tx_wip(full_g_clean.drop(index=orig_idx_g[len(ed_g_clean):]).reset_index(drop=True), exact_date_col=col_tgl_g, fallback_keywords=["posting", "tanggal", "tgl"])
+                full_g_clean = normalize_tx_wip(
+                    st.session_state.wip_pgi,
+                    exact_date_col=col_tgl_g,
+                    fallback_keywords=["posting", "tanggal", "tgl"]
+                ).reset_index(drop=True)
+
+                kept_orig_pos_g = set()
+                if "_orig_pos" in ed_g.columns:
+                    for v in ed_g["_orig_pos"].dropna():
+                        try:
+                            kept_orig_pos_g.add(int(float(v)))
+                        except Exception:
+                            pass
+
+                filtered_orig_pos_g = set(df_g_filtered["_orig_pos"].astype(int).tolist())
+                removed_pos_g = filtered_orig_pos_g - kept_orig_pos_g
+                if removed_pos_g:
+                    full_g_clean = full_g_clean.drop(index=[i for i in removed_pos_g if i in full_g_clean.index]).reset_index(drop=True)
+
+                for _, r_ed in ed_g.iterrows():
+                    raw_pos = r_ed.get("_orig_pos", None)
+                    if pd.notna(raw_pos):
+                        pos_int = int(float(raw_pos))
+                        if pos_int in full_g_clean.index:
+                            for cname in vis_cols_g:
+                                if cname in full_g_clean.columns and cname in r_ed.index:
+                                    val_new = r_ed[cname]
+                                    if cname == col_qty_g:
+                                        val_new = float(parse_num_id(pd.Series([val_new])).fillna(0.0).iloc[0])
+                                    full_g_clean.at[pos_int, cname] = val_new
+
+                new_rows_df_g = ed_g[ed_g["_orig_pos"].isna()].drop(columns=["_orig_pos"], errors="ignore")
+                if not new_rows_df_g.empty:
+                    new_rows_norm_g = normalize_tx_wip(
+                        new_rows_df_g,
+                        exact_date_col=col_tgl_g,
+                        fallback_keywords=["posting", "tanggal", "tgl"]
+                    )
+                    full_g_clean = pd.concat([full_g_clean, new_rows_norm_g], ignore_index=True)
+
+                full_g_clean = normalize_tx_wip(
+                    full_g_clean,
+                    exact_date_col=col_tgl_g,
+                    fallback_keywords=["posting", "tanggal", "tgl"]
+                ).reset_index(drop=True)
                 st.session_state.wip_pgi = full_g_clean
                 save_to_gsheet(full_g_clean, WS_PGI, FILE_PGI)
                 st.success("✓ Data PGI tersimpan ke Google Sheets!")
